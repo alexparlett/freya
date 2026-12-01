@@ -530,6 +530,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
 
                 let new_id = new_window.id();
                 app_window.driver = new_driver;
+                app_window.surface_size = new_window.inner_size();
                 app_window.window = new_window;
                 app_window.process_layout_on_next_render = true;
                 app_window.tree.layout.reset();
@@ -1022,6 +1023,16 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                     }
                 }
                 WindowEvent::RedrawRequested => {
+                    if app.resizes_silently
+                        && app.window.inner_size() != app.surface_size
+                        && let Err(error) = app.resize_surface(app.window.inner_size())
+                    {
+                        tracing::warn!(
+                            "Graphics driver lost while resizing ({error:?}), rebuilding on the same window"
+                        );
+                        needs_recovery = true;
+                    }
+
                     let scale_factor = app.effective_scale_factor();
                     hotpath::measure_block!("RedrawRequested", {
                         if app.process_layout_on_next_render {
@@ -1227,7 +1238,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                     });
                 }
                 WindowEvent::Resized(size) => {
-                    if let Err(error) = app.driver.resize(size) {
+                    if let Err(error) = app.resize_surface(size) {
                         tracing::warn!(
                             "Graphics driver lost while resizing ({error:?}), rebuilding on the same window"
                         );
@@ -1245,10 +1256,6 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                         .set_if_modified(app.window.fullscreen().is_some());
 
                     app.window.request_redraw();
-
-                    app.process_layout_on_next_render = true;
-                    app.tree.layout.clear_dirty();
-                    app.tree.layout.invalidate(NodeId::ROOT);
 
                     // AppKit resets the traffic-light positions on resize and
                     // fullscreen transitions (which also emit Resized).
@@ -1503,6 +1510,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                 self.gpu_resource_cache_limit,
                 app.window_attributes.transparent,
             );
+            app.surface_size = app.window.inner_size();
             tracing::info!("Recovered onto the {} driver", app.driver.name());
             self.plugins.send(
                 PluginEvent::GraphicsDriverChanged {
