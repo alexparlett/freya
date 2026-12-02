@@ -44,8 +44,10 @@ use ragnarok::{
     EventsMeasurerRunner,
     NodesState,
 };
-#[cfg(all(feature = "accessibility", not(target_os = "android")))]
-use raw_window_handle::HasWindowHandle;
+use raw_window_handle::{
+    HasWindowHandle,
+    RawWindowHandle,
+};
 use torin::prelude::{
     CursorPoint,
     Point2D,
@@ -58,6 +60,7 @@ use winit::{
         LogicalPosition,
         LogicalSize,
         PhysicalPosition,
+        PhysicalSize,
     },
     event::ElementState,
     event_loop::ActiveEventLoop,
@@ -80,6 +83,7 @@ use crate::{
         WindowConfig,
     },
     drivers::{
+        DriverError,
         GraphicsContext,
         GraphicsDriver,
     },
@@ -104,6 +108,11 @@ pub struct AppWindow {
     pub(crate) runner: Runner,
     pub(crate) tree: Tree,
     pub(crate) driver: Option<GraphicsDriver>,
+    /// The size the driver's surface was last given.
+    pub(crate) surface_size: PhysicalSize<u32>,
+    /// Wayland applies `request_surface_size` without a `SurfaceResized` event, so the surface
+    /// size is compared on each redraw instead.
+    pub(crate) resizes_silently: bool,
     pub(crate) window: Box<dyn Window>,
     pub(crate) nodes_state: NodesState<NodeId>,
 
@@ -557,6 +566,10 @@ impl AppWindow {
             runner,
             tree,
             driver: Some(driver),
+            surface_size: window.surface_size(),
+            resizes_silently: window
+                .window_handle()
+                .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_))),
             window,
             nodes_state,
 
@@ -648,6 +661,18 @@ impl AppWindow {
             position.x as f32 / scale_factor,
             position.y as f32 / scale_factor,
         ));
+    }
+
+    /// Gives the driver's surface and the layout `size`. An error means the driver was lost.
+    pub(crate) fn resize_surface(&mut self, size: PhysicalSize<u32>) -> Result<(), DriverError> {
+        self.surface_size = size;
+        self.process_layout_on_next_render = true;
+        self.tree.layout.clear_dirty();
+        self.tree.layout.invalidate(NodeId::ROOT);
+        match &mut self.driver {
+            Some(driver) => driver.resize(size),
+            None => Ok(()),
+        }
     }
 
     /// Syncs the effective scale factor on [`PlatformWindow`] and invalidates layout.
