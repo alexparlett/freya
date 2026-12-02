@@ -815,6 +815,75 @@ pub trait TextEditor {
             return event;
         }
 
+        let mac = TargetPlatform::get() == TargetPlatform::MacOs;
+
+        // macOS text fields take the Emacs motions on Control, Shift extending them as it does
+        // the arrows. Each runs as the key it stands for.
+        if mac
+            && modifiers.contains(Modifiers::CONTROL)
+            && !modifiers.intersects(Modifiers::META | Modifiers::ALT)
+            && let Key::Character(character) = key
+        {
+            let shift = *modifiers & Modifiers::SHIFT;
+            let mapped = match character.to_lowercase().as_str() {
+                "a" => Some((NamedKey::ArrowLeft, Modifiers::META | shift)),
+                "e" => Some((NamedKey::ArrowRight, Modifiers::META | shift)),
+                "b" => Some((NamedKey::ArrowLeft, shift)),
+                "f" => Some((NamedKey::ArrowRight, shift)),
+                "p" => Some((NamedKey::ArrowUp, shift)),
+                "n" => Some((NamedKey::ArrowDown, shift)),
+                "h" => Some((NamedKey::Backspace, Modifiers::empty())),
+                "d" => Some((NamedKey::Delete, Modifiers::empty())),
+                _ => None,
+            };
+            let run = |editor: &mut Self, key: NamedKey, held: Modifiers| {
+                editor.process_key(
+                    &Key::Named(key),
+                    &held,
+                    editor_line,
+                    holder,
+                    allow_tabs,
+                    allow_changes,
+                    allow_write_clipboard,
+                )
+            };
+            if let Some((key, held)) = mapped {
+                return run(self, key, held);
+            }
+            // Control+K takes the rest of the line, or the line break at its end.
+            if character.eq_ignore_ascii_case("k") {
+                if !allow_changes {
+                    return event;
+                }
+                self.clear_selection();
+                run(
+                    self,
+                    NamedKey::ArrowRight,
+                    Modifiers::META | Modifiers::SHIFT,
+                );
+                let key = if self.get_selection_range().is_some() {
+                    NamedKey::Backspace
+                } else {
+                    NamedKey::Delete
+                };
+                let mut out = run(self, key, Modifiers::empty());
+                if self.get_selection() != selection {
+                    out.insert(TextEvent::SELECTION_CHANGED);
+                }
+                return out;
+            }
+        }
+
+        // A chord on Cmd or Control types nothing. Off the Mac, AltGr can arrive as
+        // Control+Alt and does type.
+        if matches!(key, Key::Character(_))
+            && (modifiers.contains(Modifiers::META)
+                || (modifiers.contains(Modifiers::CONTROL)
+                    && (mac || !modifiers.contains(Modifiers::ALT))))
+        {
+            return event;
+        }
+
         match key {
             Key::Named(NamedKey::Shift) => {}
             Key::Named(NamedKey::Control) => {}
