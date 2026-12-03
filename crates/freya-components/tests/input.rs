@@ -1044,3 +1044,97 @@ pub fn input_long_typing_follows_cursor_test() {
     let (home_x, _) = paragraph_metrics(&test);
     assert_eq!(home_x, initial_x);
 }
+
+/// The text of the input's paragraph.
+fn value(utils: &mut TestingRunner) -> String {
+    utils
+        .find(|_, e| {
+            Paragraph::try_downcast(e).map(|p| p.spans.iter().map(|s| s.text.to_string()).collect())
+        })
+        .unwrap_or_default()
+}
+
+/// Focuses the input with the caret at its end.
+fn focus_at_end(utils: &mut TestingRunner) {
+    utils.click_cursor((290.0, 15.0));
+    utils.sync_and_update();
+}
+
+#[test]
+pub fn input_chords_on_cmd_or_control_type_nothing() {
+    for platform in [TargetPlatform::MacOs, TargetPlatform::Linux] {
+        let mut utils = measured_input_on("hello", platform);
+        focus_at_end(&mut utils);
+        for held in [
+            Modifiers::META,
+            Modifiers::CONTROL,
+            Modifiers::META | Modifiers::SHIFT,
+        ] {
+            utils.press_key_with_modifiers(Key::Character("q".into()), held);
+            utils.sync_and_update();
+        }
+        assert_eq!(value(&mut utils), "hello", "{platform:?}");
+    }
+}
+
+#[test]
+pub fn input_altgr_as_control_alt_still_types_off_the_mac() {
+    let mut utils = measured_input_on("hello", TargetPlatform::Linux);
+    focus_at_end(&mut utils);
+    utils.press_key_with_modifiers(
+        Key::Character("@".into()),
+        Modifiers::CONTROL | Modifiers::ALT,
+    );
+    utils.sync_and_update();
+    assert_eq!(value(&mut utils), "hello@");
+}
+
+#[test]
+pub fn input_takes_the_emacs_motions_on_control_on_macos() {
+    let ctrl = |utils: &mut TestingRunner, c: &str, shift: bool| {
+        let held = if shift {
+            Modifiers::CONTROL | Modifiers::SHIFT
+        } else {
+            Modifiers::CONTROL
+        };
+        utils.press_key_with_modifiers(Key::Character(c.into()), held);
+        utils.sync_and_update();
+    };
+    let mut utils = measured_input_on("hello world", TargetPlatform::MacOs);
+    focus_at_end(&mut utils);
+
+    ctrl(&mut utils, "a", false);
+    utils.write_text("<");
+    ctrl(&mut utils, "e", false);
+    utils.write_text(">");
+    assert_eq!(value(&mut utils), "<hello world>");
+
+    ctrl(&mut utils, "b", false);
+    ctrl(&mut utils, "h", false);
+    assert_eq!(value(&mut utils), "<hello worl>");
+
+    ctrl(&mut utils, "a", false);
+    ctrl(&mut utils, "f", false);
+    ctrl(&mut utils, "d", false);
+    assert_eq!(value(&mut utils), "<ello worl>");
+
+    ctrl(&mut utils, "f", false);
+    ctrl(&mut utils, "f", false);
+    ctrl(&mut utils, "f", false);
+    ctrl(&mut utils, "k", false);
+    assert_eq!(value(&mut utils), "<ell");
+
+    // Shift extends, as it does the arrows.
+    ctrl(&mut utils, "a", true);
+    assert_eq!(highlights(&mut utils), Some(vec![(4, 0)]));
+}
+
+#[test]
+pub fn input_control_letters_stay_off_the_mac_bindings() {
+    // Off the Mac, Control+A is the select-all binding and not a motion.
+    let mut utils = measured_input_on("hello", TargetPlatform::Linux);
+    focus_at_end(&mut utils);
+    utils.press_key_with_modifiers(Key::Character("a".into()), Modifiers::CONTROL);
+    utils.sync_and_update();
+    assert_eq!(highlights(&mut utils), Some(vec![(0, 5)]));
+}
